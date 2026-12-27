@@ -88,7 +88,10 @@ public final class ModuleMain extends XposedModule {
     private void loadConfig() {
         try {
             prefs = getRemotePreferences(App.REMOTE_PREFS);
-            listener = (p, key) -> applyConfig(p);
+            listener = (p, key) -> {
+                if (!App.KEY_SYNC.equals(key)) applyConfig(p);
+                reporter.kick();
+            };
             prefs.registerOnSharedPreferenceChangeListener(listener);
             applyConfig(prefs);
         } catch (Throwable t) {

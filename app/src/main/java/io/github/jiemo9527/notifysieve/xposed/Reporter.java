@@ -7,6 +7,7 @@ import android.provider.Settings;
 import java.util.ArrayDeque;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
@@ -15,12 +16,16 @@ import io.github.jiemo9527.notifysieve.LogProvider;
 import io.github.jiemo9527.notifysieve.core.LogGate;
 import io.github.jiemo9527.notifysieve.core.RuleEngine;
 
-/** 在独立线程上把记录攒批写进应用，通知入队线程不等待跨进程调用。 */
+/**
+ * 在独立线程上把记录攒批写进应用，通知入队线程不等待跨进程调用。
+ * 应用被强制停止时写不进去：记录留在内存里，逐步拉长重试间隔，应用一打开就由 kick() 立即补写。
+ */
 final class Reporter {
     private static final int MAX_PENDING = 500;
     private static final int MAX_TEXT = 500;
     private static final long BATCH_SECONDS = 10;
-    private static final long RETRY_SECONDS = 60;
+    private static final long MIN_RETRY_SECONDS = 60;
+    private static final long MAX_RETRY_SECONDS = 3600;
 
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "notifysieve-log");
@@ -31,7 +36,8 @@ final class Reporter {
     private final ArrayDeque<ContentValues> pending = new ArrayDeque<>();
     private final Consumer<Throwable> onError;
     private volatile Context context;
-    private boolean scheduled;
+    private ScheduledFuture<?> next;
+    private long retrySeconds = MIN_RETRY_SECONDS;
     private boolean statusSent;
 
     Reporter(Consumer<Throwable> onError) {
@@ -68,16 +74,23 @@ final class Reporter {
         }
     }
 
+    /** 应用刚打开，马上补写。 */
+    synchronized void kick() {
+        if (next != null) next.cancel(false);
+        next = null;
+        retrySeconds = MIN_RETRY_SECONDS;
+        schedule(1);
+    }
+
     private synchronized void schedule(long seconds) {
-        if (scheduled || context == null) return;
-        scheduled = true;
-        worker.schedule(this::flush, seconds, TimeUnit.SECONDS);
+        if (next != null || context == null) return;
+        next = worker.schedule(this::flush, seconds, TimeUnit.SECONDS);
     }
 
     private void flush() {
         ContentValues[] batch;
         synchronized (this) {
-            scheduled = false;
+            next = null;
             batch = pending.toArray(new ContentValues[0]);
             pending.clear();
         }
@@ -93,14 +106,18 @@ final class Reporter {
                 statusSent = true;
             }
             if (batch.length > 0) context.getContentResolver().bulkInsert(LogProvider.LOGS, batch);
-        } catch (Throwable t) {
-            // 开机后首次解锁前应用不可用，属正常情况
-            onError.accept(t);
             synchronized (this) {
+                retrySeconds = MIN_RETRY_SECONDS;
+            }
+        } catch (Throwable t) {
+            // 开机后首次解锁前、或应用被强制停止时不可用，属正常情况；连续失败只报第一次
+            synchronized (this) {
+                if (retrySeconds == MIN_RETRY_SECONDS) onError.accept(t);
                 for (int i = batch.length - 1; i >= 0 && pending.size() < MAX_PENDING; i--) {
                     pending.addFirst(batch[i]);
                 }
-                schedule(RETRY_SECONDS);
+                schedule(retrySeconds);
+                retrySeconds = Math.min(retrySeconds * 2, MAX_RETRY_SECONDS);
             }
         }
     }

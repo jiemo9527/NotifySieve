@@ -32,6 +32,9 @@ public final class LogProvider extends ContentProvider {
         if (boot == null || version == null) return null;
         getContext().getSharedPreferences(App.STATUS_PREFS, Context.MODE_PRIVATE).edit()
                 .putInt("boot", boot).putInt("version", version).commit();
+        // provider 可能先于 Application.onCreate 可用
+        App app = App.get();
+        if (app != null) app.changed();
         return uri;
     }
 

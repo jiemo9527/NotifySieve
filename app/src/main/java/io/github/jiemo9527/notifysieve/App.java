@@ -15,6 +15,8 @@ import io.github.libxposed.service.XposedServiceHelper;
 public final class App extends Application implements XposedServiceHelper.OnServiceListener {
     public static final String REMOTE_PREFS = "config";
     public static final String KEY_CONFIG = "json";
+    /** 每次推送都变化，让 system_server 知道应用已打开。 */
+    public static final String KEY_SYNC = "sync";
     static final String STATUS_PREFS = "status";
     private static final String LOCAL_PREFS = "local";
 
@@ -75,7 +77,8 @@ public final class App extends Application implements XposedServiceHelper.OnServ
         if (s == null) return false;
         try {
             return s.getRemotePreferences(REMOTE_PREFS).edit()
-                    .putString(KEY_CONFIG, config.toJson()).commit();
+                    .putString(KEY_CONFIG, config.toJson())
+                    .putLong(KEY_SYNC, System.currentTimeMillis()).commit();
         } catch (Exception e) {
             Log.e("NotifySieve", "推送配置失败", e);
             return false;
@@ -95,7 +98,7 @@ public final class App extends Application implements XposedServiceHelper.OnServ
         changed();
     }
 
-    private void changed() {
+    void changed() {
         main.post(() -> {
             if (observer != null) observer.run();
         });
