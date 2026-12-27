@@ -1,0 +1,34 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'io.github.jiemo9527.notifysieve'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'io.github.jiemo9527.notifysieve'
+        minSdk 29
+        targetSdk 35
+        versionCode 2
+        versionName '0.2.0'
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // 直接用 AAR 里的 classes.jar：AAR 元数据要求 compileSdk 37，本模块用不到。
+    // XposedProvider 因此要在本模块的清单里手动声明。
+    compileOnly files('libs/libxposed-api-102.0.0.jar')
+    implementation files('libs/libxposed-service-102.0.0.jar', 'libs/libxposed-interface-102.0.0.jar')
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}
